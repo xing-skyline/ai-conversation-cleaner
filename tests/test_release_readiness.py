@@ -24,6 +24,7 @@ class ReleaseReadinessTests(unittest.TestCase):
             'opencode':r'node "C:\sample\node_modules\opencode-ai\bin\opencode"',
             'pi':r'node "C:\sample\node_modules\@earendil-works\pi-coding-agent\dist\cli.js"',
             'omp':r'bun "C:\sample\node_modules\@oh-my-pi\pi-coding-agent\dist\cli.js"',
+            'cursor':r'node c:\Cursor\resources\app\extensions\cursor-agent-host\dist\agent-host-daemon\dist\bin\daemon.cjs --listen pipe',
         }
         import re
         for app,command in cases.items():

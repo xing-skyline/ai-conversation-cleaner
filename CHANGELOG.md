@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.2 — 2026-12-10
+
+- List and delete Cursor 3.33 agent-host sessions from `~/.grok/agent-host-daemon` and `~/.cursor/agent-host-daemon`. Titles, workspace paths and transcript text come from `meta.json` and `agent-transcripts/<uuid>/*.jsonl`.
+- Delete the selected session directory, its project transcript, and `agentHostDaemon:` registry rows in `data.sqlite`. Leave `cursor_agent_stores`, global `agentKv` blobs and other sessions in place.
+- Treat the Cursor agent-host daemon (`cursor-agent-host` / `daemon.cjs`) as a writer that must exit before deletion.
+
 ## 1.5.1 — 2026-12-10
 
 - Recognize Cursor 3.33 message indexes stored in `composerConvHeaders:<id>:<chunk>`, plus transcript-height keys and `agent-transcripts/agent-<uuid>/` files. Nameless archived headers stay visible while that index or `composerData` still exists, and while `archivedAt` marks a user archive.

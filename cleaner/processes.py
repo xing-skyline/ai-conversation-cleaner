@@ -13,6 +13,7 @@ NODE_PATTERNS={
     'codex':r'(?i)(@openai[\\/]codex[\\/]|[\\/]codex(?:\.m?js)?(?:["\s]|$))',
     'claude':r'(?i)(@anthropic-ai[\\/]claude-code|[\\/]claude-code[\\/]|[\\/]claude(?:\.m?js)?(?:["\s]|$))',
     'grok':r'(?i)(@xai[\\/]grok|[\\/]grok(?:-build|-cli)?[\\/]|[\\/]grok(?:-build)?(?:\.m?js)?(?:["\s]|$))',
+    'cursor':r'(?i)([\\/]cursor-agent-host[\\/]|[\\/]agent-host-daemon[\\/]dist[\\/]bin[\\/]daemon(?:\.cjs)?(?:["\s]|$))',
     'deepseek':r'(?i)(@deepseek-ai[\\/]dsh|deepseek-harness|[\\/]dsh[\\/]|[\\/]dsh(?:\.m?js)?(?:["\s]|$)|\.dsh[\\/]profiles)',
     'opencode':r'(?i)([\\/]opencode-ai[\\/]|[\\/]opencode(?:\.m?js)?(?:["\s]|$))',
     'pi':r'(?i)(@(?:mariozechner|earendil-works)[\\/]pi-coding-agent[\\/]|[\\/]pi(?:-launcher)?\.m?js(?:["\s]|$)|[\\/]pi[\\/]dist[\\/]cli\.js)',

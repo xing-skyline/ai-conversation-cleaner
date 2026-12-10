@@ -7,6 +7,8 @@ Cursor 3.33.38 keeps the message index in ``composerConvHeaders:<id>:<chunk>``
 and transcript height in ``composerTranscriptHeightTail`` / ``...Ide``.
 A nameless archived header is still a conversation while that index exists.
 Transcript files may be stored as ``agent-transcripts/agent-<uuid>/``.
+The same build's agent host stores each chat under ``agent-host-daemon/sessions/<uuid>``
+with ``meta.json``, and records that id in ``data.sqlite`` under ``agentHostDaemon:``.
 
 Only UUID-owned local records are removed. Content-addressed blobs, cloud search
 rows and non-session settings are never selected by substring matching.
@@ -76,6 +78,49 @@ def transcript_id(name):
     if name.startswith('agent-') and UUID.fullmatch(name[6:]):
         return name[6:]
     return None
+
+
+def agent_host_bases(profile):
+    """Homes used by Cursor 3.33's agent host. Grok Build passes ``--agents-dir ~/.grok/...``."""
+    return [profile / name / 'agent-host-daemon' for name in ('.grok', '.cursor')]
+
+
+def host_key_id(key):
+    """Return the first UUID segment of an agent-host registry key."""
+    if not isinstance(key, str) or not key.startswith('agentHostDaemon:'):
+        return None
+    for part in key.split(':')[1:]:
+        if UUID.fullmatch(part):
+            return part
+    return None
+
+
+def host_child_id(key, value):
+    """Child session pointed at by ``agentHostDaemon:subagentChild:<parent>:<call>``."""
+    if (isinstance(key, str) and key.startswith('agentHostDaemon:subagentChild:')
+            and isinstance(value, str) and UUID.fullmatch(value)):
+        return value
+    return None
+
+
+def host_meta(raw, target):
+    """Read the agent-host session card. The directory name is the session id."""
+    try:
+        info = json.loads(raw)
+    except (ValueError, TypeError, UnicodeError) as error:
+        raise CleanupError('Cursor Agent 会话说明无法读取。') from error
+    if not isinstance(info, dict) or info.get('sessionId') != target:
+        raise CleanupError('Cursor Agent 会话 ID 与目录不一致。')
+    title = info.get('title', '')
+    updated = info.get('updatedAtMs')
+    archived = info.get('isArchived')
+    paths = info.get('workspacePaths')
+    if (not isinstance(title, str) or isinstance(updated, bool) or not isinstance(updated, (int, float))
+            or not isinstance(archived, bool) or not isinstance(paths, list)
+            or any(not isinstance(item, str) for item in paths)):
+        raise CleanupError('Cursor Agent 会话说明结构未适配。')
+    return {'title': title, 'updated': updated, 'archived': archived,
+            'cwd': ' · '.join(item for item in paths if item)}
 
 
 def workspace_place(info):
@@ -197,9 +242,15 @@ def state_remote_headers(con):
 
 
 def state_remnants(con):
-    if 'cursorDiskKV' in tables(con):
+    names = tables(con)
+    if 'cursorDiskKV' in names:
         for key, in con.execute('SELECT key FROM cursorDiskKV'):
-            target = owned_id(key)
+            target = owned_id(key) or host_key_id(key)
+            if target:
+                yield target
+    if 'ItemTable' in names:
+        for key, value in con.execute('SELECT key,value FROM ItemTable'):
+            target = host_key_id(key) or host_child_id(key, value)
             if target:
                 yield target
 
@@ -343,6 +394,20 @@ def delete_state(con, ids, prune):
             # Same sentinel that Cursor bumps when the canonical header table changes.
             con.execute('INSERT OR REPLACE INTO ItemTable(key,value) VALUES(?,?)',
                         ('composer.composerHeaders.version', str(time.time_ns())))
+    delete_host_registry(con, ids)
+
+
+def delete_host_registry(con, ids):
+    """Remove agent-host registry rows owned by the session id, never shared blobs."""
+    for table in ('ItemTable', 'cursorDiskKV'):
+        if table not in tables(con):
+            continue
+        quoted = quote(table)
+        for target in ids:
+            con.execute(
+                f'DELETE FROM {quoted} WHERE key GLOB ? AND (key GLOB ? OR key GLOB ? OR value=?)',
+                ('agentHostDaemon:*', 'agentHostDaemon:*:' + target,
+                 'agentHostDaemon:*:' + target + ':*', target))
 
 
 def delete_search(con, ids):

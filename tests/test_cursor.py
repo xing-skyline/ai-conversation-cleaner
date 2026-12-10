@@ -352,6 +352,76 @@ class CursorTests(unittest.TestCase):
         rows = {r['id']: r for r in self.store.inventory()['rows']}
         self.assertEqual(rows[IDS[0]]['cwd'], r'D:\work\demo')
 
+    def test_agent_host_sessions_are_listed_and_only_owned_records_are_deleted(self):
+        target, kept = IDS[5], '00000000-0000-4000-8000-000000000099'
+        host = self.profile / '.grok' / 'agent-host-daemon'
+        other = self.profile / '.cursor' / 'agent-host-daemon'
+        folder = host / 'sessions' / target
+        folder.mkdir(parents=True)
+        meta = {'schemaVersion': 1, 'sessionId': target, 'origin': 'grok-build', 'createdAtMs': 1000,
+                'updatedAtMs': 4000, 'title': 'Agent 会话', 'isArchived': False,
+                'workspacePaths': [r'D:\work\demo'], 'latestRootBlobIdHex': 'ab'}
+        (folder / 'meta.json').write_text(json.dumps(meta), encoding='utf-8')
+        sql(folder / 'session.sqlite', 'CREATE TABLE ItemTable(key TEXT, value TEXT)')
+        transcript = host / 'projects' / 'demo' / 'agent-transcripts' / target
+        transcript.mkdir(parents=True)
+        (transcript / (target + '.jsonl')).write_text(
+            '\n'.join([
+                json.dumps({'role': 'user', 'message': {'content': [{'type': 'text', 'text': '请删除这段测试会话'}]}}),
+                json.dumps({'role': 'assistant', 'message': {'content': [{'type': 'text', 'text': '收到'}]}}),
+                json.dumps({'role': 'assistant', 'message': {'content': [{'type': 'tool', 'name': 'shell', 'input': 'secret'}]}}),
+            ]) + '\n', encoding='utf-8')
+        (transcript / 'INDEX.md').write_text('index', encoding='utf-8')
+        kept_dir = other / 'sessions' / kept
+        kept_dir.mkdir(parents=True)
+        (kept_dir / 'meta.json').write_text(json.dumps({**meta, 'sessionId': kept, 'title': '保留会话'}), encoding='utf-8')
+        registry = host / 'data.sqlite'
+        sql(registry, 'CREATE TABLE ItemTable(key TEXT, value TEXT)')
+        sql(registry, 'CREATE TABLE cursorDiskKV(key TEXT, value TEXT)')
+        sql(registry, 'INSERT INTO ItemTable VALUES(?,?)', ('agentHost:readerFloor', '{"layoutRevision":1}'))
+        sql(registry, 'INSERT INTO ItemTable VALUES(?,?)', ('agentHostDaemon:execConfig:' + target, '{}'))
+        sql(registry, 'INSERT INTO ItemTable VALUES(?,?)', ('agentHostDaemon:execConfig:' + kept, '{}'))
+        sql(registry, 'INSERT INTO ItemTable VALUES(?,?)',
+            ('agentHostDaemon:subagentChild:' + kept + ':call-1', target))
+        sql(registry, 'INSERT INTO cursorDiskKV VALUES(?,?)', ('agentHostDaemon:requestedModel:' + target, 'model'))
+        sql(registry, 'INSERT INTO cursorDiskKV VALUES(?,?)', ('agentKv:blob:shared', 'shared ' + target))
+        (host / 'daemon.log').write_text('log ' + target, encoding='utf-8')
+        store = host / 'cursor_agent_stores' / 'note.txt'
+        store.parent.mkdir()
+        store.write_text(target, encoding='utf-8')
+        rows = {r['id']: r for r in self.store.inventory()['rows']}
+        self.assertEqual(rows[target]['title'], 'Agent 会话')
+        self.assertEqual(rows[target]['cwd'], r'D:\work\demo')
+        self.assertEqual(rows[target]['preview'], '请删除这段测试会话')
+        self.assertFalse(rows[target]['archived'])
+        self.assertGreaterEqual(rows[target]['files'], 3)
+        self.assertEqual(rows[kept]['title'], '保留会话')
+        detail = self.store.detail(target)
+        self.assertEqual([m['text'] for m in detail['messages']], ['请删除这段测试会话', '收到'])
+        self.store.apply(self.store.preview([target]))
+        self.assertFalse(folder.exists())
+        self.assertFalse(transcript.exists())
+        self.assertTrue(kept_dir.is_dir())
+        self.assertEqual(sql(registry, 'SELECT key FROM ItemTable ORDER BY key'),
+                         [('agentHost:readerFloor',), ('agentHostDaemon:execConfig:' + kept,)])
+        self.assertEqual(sql(registry, 'SELECT key FROM cursorDiskKV ORDER BY key'), [('agentKv:blob:shared',)])
+        self.assertEqual((host / 'daemon.log').read_text(encoding='utf-8'), 'log ' + target)
+        self.assertEqual(store.read_text(encoding='utf-8'), target)
+        self.assertEqual(sql(self.db, "SELECT value FROM cursorDiskKV WHERE key='agentKv:blob:shared'"),
+                         [('shared ' + IDS[0],)])
+        self.assertNotIn(target, {r['id'] for r in self.store.inventory()['rows']})
+        self.assertIn(kept, {r['id'] for r in self.store.inventory()['rows']})
+
+    def test_agent_host_meta_must_match_its_directory(self):
+        folder = self.profile / '.cursor' / 'agent-host-daemon' / 'sessions' / IDS[5]
+        folder.mkdir(parents=True)
+        (folder / 'meta.json').write_text(json.dumps({
+            'sessionId': IDS[4], 'title': '错位', 'updatedAtMs': 1, 'isArchived': False, 'workspacePaths': []}),
+            encoding='utf-8')
+        (folder / 'session.sqlite').write_bytes(b'')
+        with self.assertRaisesRegex(CleanupError, '目录不一致'):
+            self.store.inventory()
+
     def test_agent_prefixed_transcript_names_belong_to_the_conversation(self):
         folder = self.profile / '.cursor/projects/demo/agent-transcripts' / ('agent-' + IDS[4])
         folder.mkdir(parents=True)

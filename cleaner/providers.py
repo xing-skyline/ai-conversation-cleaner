@@ -94,7 +94,8 @@ class LocalProvider:
         self.roots = {
             "claude": [self.profile/".claude"],
             "grok": [self.profile/".grok"],
-            "cursor": [roaming/"Cursor/User", self.profile/".cursor/projects"],
+            "cursor": [roaming/"Cursor/User", self.profile/".cursor/projects",
+                       *cursor.agent_host_bases(self.profile)],
             "antigravity": [self.profile/".gemini/antigravity", self.profile/".gemini/antigravity-ide", roaming/"Antigravity/User"],
             "deepseek": [self.profile/".dsh"],
             "opencode": [self.profile/".local/share/opencode"],
@@ -219,9 +220,10 @@ class LocalProvider:
             active=root/"active_sessions.json"
             if active.exists():shared[active]="json"
         elif self.app == "cursor":
-            root,projects=self.roots
+            root,projects,*hosts=self.roots
             paths=[root/"globalStorage/conversation-search.db",root/"globalStorage/state.vscdb",
-                   *list((root/"workspaceStorage").glob("*/state.vscdb"))]
+                   *list((root/"workspaceStorage").glob("*/state.vscdb")),
+                   *[host/"data.sqlite" for host in hosts]]
             for p in paths:
                 if not p.is_file():continue
                 dbs.add(self.safe(p))
@@ -270,7 +272,46 @@ class LocalProvider:
                 target=next((cursor.transcript_id(part) for part in reversed(p.relative_to(projects).parts) if cursor.transcript_id(part)),None)
                 target=target or cursor.transcript_id(p.stem)
                 if target:file(target,p)
-            notes.append("Cursor 删除本地会话、草稿、消息索引、会话转录及搜索索引；保留云端缓存、共享内容和工作区文件。Cursor 3.33 的消息索引仍在时会列出对应会话，删除后保留原生删除标记。内容寻址的 agentKv 不按子串删除。SSH 远端 Agent 的本机会话缓存会一并列出，删除后只清除本机记录，下次连接远端主机时可能重新出现。")
+            for host in hosts:
+                sessions=host/"sessions"
+                if sessions.is_dir():
+                    for folder in sessions.iterdir():
+                        if not folder.is_dir() or not self.valid_id(folder.name):continue
+                        meta=folder/"meta.json"
+                        database=folder/"session.sqlite"
+                        if not meta.is_file():
+                            if database.is_file():raise CleanupError("Cursor Agent 会话缺少说明："+folder.name)
+                            continue
+                        info=cursor.host_meta(meta.read_text(encoding="utf-8"),folder.name)
+                        row(folder.name,title=info["title"],cwd=info["cwd"],updated=timestamp(info["updated"]),archived=info["archived"])
+                        for child in folder.iterdir():
+                            if child.is_file():file(folder.name,child)
+                        if database.is_file():session_dbs.add(self.safe(database))
+                transcripts=host/"projects"
+                if transcripts.is_dir():
+                    for folder in transcripts.glob("*/agent-transcripts/*"):
+                        if not folder.is_dir():continue
+                        target=cursor.transcript_id(folder.name)
+                        if not target:continue
+                        row(target)
+                        msgs=[]
+                        for transcript in sorted(folder.glob("*.jsonl")):
+                            file(target,transcript)
+                            for item in json_lines(transcript):
+                                if item.get("role") not in {"user","assistant"}:continue
+                                message=item.get("message")
+                                content=message.get("content") if isinstance(message,dict) else None
+                                text=text_content(content).strip()
+                                if text:msgs.append({"role":"用户" if item["role"]=="user" else "助手","text":text[:6000]})
+                        for child in folder.rglob("*"):
+                            if child.is_file():file(target,child)
+                        if msgs:
+                            messages[target]=msgs[-20:]
+                            if not rows[target]["preview"]:
+                                first=next((m["text"] for m in msgs if m["role"]=="用户"),msgs[0]["text"])
+                                row(target,preview=first[:500])
+                                if rows[target]["title"].startswith("未命名会话"):row(target,title=first[:120])
+            notes.append("Cursor 删除本地会话、草稿、消息索引、会话转录及搜索索引；保留云端缓存、共享内容和工作区文件。Cursor 3.33 的消息索引仍在时会列出对应会话，删除后保留原生删除标记。内容寻址的 agentKv 不按子串删除。Agent Host 会话读取 ~/.grok/agent-host-daemon 或 ~/.cursor/agent-host-daemon 的 meta.json，删除该会话目录、项目转录和 data.sqlite 里属于该 ID 的登记；cursor_agent_stores 与全局 agentKv 不删除。SSH 远端 Agent 的本机会话缓存会一并列出，删除后只清除本机记录，下次连接远端主机时可能重新出现。")
         elif self.app == "deepseek":
             root=self.roots[0]
             def projection(target, info):
