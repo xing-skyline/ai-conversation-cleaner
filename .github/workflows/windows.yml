@@ -37,7 +37,7 @@ jobs:
       - name: Verify inert Node processes are detected
         run: .\.venv\Scripts\python.exe -m tests.probe_node_guard
       - name: Smoke-test the executable using synthetic data only
-        run: .\.venv\Scripts\python.exe tools/smoke_executable.py 'AI会话清理器.exe'
+        run: .\.venv\Scripts\python.exe tools/smoke_executable.py 'dist/AI会话清理器/AI会话清理器.exe'
       - name: Package public files and dependency notices
         run: .\.venv\Scripts\python.exe tools/package_release.py
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

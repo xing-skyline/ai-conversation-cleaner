@@ -5,7 +5,9 @@ import hmac
 import json
 import os
 import secrets
+import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
@@ -183,6 +185,49 @@ class Handler(BaseHTTPRequestHandler):
             self.respond(400, {"error": str(error)})
 
 
+def windows_browser_candidates():
+    roots = [Path(os.environ[key]) for key in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA") if os.environ.get(key)]
+    relatives = (
+        Path("Microsoft/Edge/Application/msedge.exe"),
+        Path("Google/Chrome/Application/chrome.exe"),
+        Path("Mozilla Firefox/firefox.exe"),
+    )
+    candidates = []
+    for name in ("msedge", "chrome", "firefox"):
+        found = shutil.which(name)
+        if found:
+            candidates.append(Path(found))
+    for root in roots:
+        for rel in relatives:
+            path = root / rel
+            if path.is_file():
+                candidates.append(path)
+    return list(dict.fromkeys(candidates))
+
+
+def open_app_browser(url):
+    try:
+        if webbrowser.open(url):
+            return True
+    except OSError:
+        pass
+    if os.name == "nt":
+        for browser in windows_browser_candidates():
+            try:
+                subprocess.Popen([str(browser), url], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                return True
+            except OSError:
+                continue
+        if not sys.stderr:
+            import ctypes
+            message = f"无法自动打开默认浏览器，请手动复制以下本地地址到浏览器中访问：\n\n{url}"
+            threading.Thread(
+                target=lambda: ctypes.windll.user32.MessageBoxW(None, message, "AI 会话清理器", 0x40),
+                daemon=True,
+            ).start()
+    return False
+
+
 def main():
     parser = argparse.ArgumentParser(description="AI Conversation Cleaner · 本地会话清理器")
     parser.add_argument("--app", choices=LABELS, default="codex")
@@ -215,7 +260,7 @@ def main():
             if sys.stdout:
                 print(url, flush=True)
             if not args.no_browser:
-                webbrowser.open(url)
+                open_app_browser(url)
             server.serve_forever(poll_interval=.3)
     finally:
         if temp:

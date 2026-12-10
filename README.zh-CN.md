@@ -10,7 +10,7 @@
 
 ## 下载与启动
 
-从 [Releases](https://github.com/xing-skyline/ai-conversation-cleaner/releases) 下载 `AIConversationCleaner-Windows-x64.zip`，解压后双击 **`AIConversationCleaner.exe`**。不需要 Python、Node.js 或 CMD。自行编译的文件名为 `AI会话清理器.exe`。
+从 [Releases](https://github.com/xing-skyline/ai-conversation-cleaner/releases) 下载 `AIConversationCleaner-Windows-x64.zip`，完整解压整个文件夹后双击 **`AIConversationCleaner.exe`**（若个别安全软件拦截未签名启动器，可双击同目录下的 `免EXE启动.cmd` 直接通过官方签名 Python 运行时启动）。不需要另外安装 Python、Node.js 或手动输入命令。自行构建的便携文件夹位于 `dist/AI会话清理器`，主程序为 `AI会话清理器.exe`。
 
 macOS 从 [Releases](https://github.com/xing-skyline/ai-conversation-cleaner/releases) 下载 `AIConversationCleaner-macOS-arm64.zip`（Apple Silicon）或 `AIConversationCleaner-macOS-x86_64.zip`（Intel），解压后双击 **`AIConversationCleaner.app`**，也可将它拖入“应用程序”目录。打包的 `.app` 自带 Python 运行时，不需要另外安装 Python 或 Node.js。自行构建的应用位于 `dist/AIConversationCleaner.app`。
 
@@ -124,7 +124,7 @@ python -m venv .venv
 .\build.ps1 -Python .\.venv\Scripts\python.exe
 ```
 
-Windows 构建会将 `web/app-icon.ico` 中的自定义图标嵌入单文件 EXE，浏览器标签页也使用同一图标。ICO 包含 16～256 像素的九种尺寸，透明背景原图为 `web/app-icon.png`；复制 EXE 时不需要额外携带这些资源文件。
+Windows 构建生成便携文件夹 `dist/AI会话清理器`，内置官方 Python 嵌入版运行时（`runtime/`）、源码目录（`app/`）、嵌入 `web/app-icon.ico` 图标的轻量原生启动器 `AI会话清理器.exe`，以及免 EXE 备选/诊断 `.cmd` 启动脚本，避免单文件运行时向 `%TEMP%` 自解压触发安全软件拦截或因路径/权限问题打不开。复制分发时请保持整个文件夹完整。
 
 macOS 构建（在 Mac 上执行，生成当前 Python 架构的 `.app`）：
 

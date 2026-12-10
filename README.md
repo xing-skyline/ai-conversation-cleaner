@@ -10,7 +10,7 @@ A Windows and macOS utility for reviewing and deleting **local conversations** f
 
 ## Download and run
 
-Download `AIConversationCleaner-Windows-x64.zip` from [Releases](https://github.com/xing-skyline/ai-conversation-cleaner/releases), extract it, and double-click **`AIConversationCleaner.exe`**. Python, Node.js and CMD are not required. Source builds use the filename `AI会话清理器.exe`.
+Download `AIConversationCleaner-Windows-x64.zip` from [Releases](https://github.com/xing-skyline/ai-conversation-cleaner/releases), extract the entire folder, and double-click **`AIConversationCleaner.exe`** (or `免EXE启动.cmd` to launch directly via the signed Python runtime if an unsigned launcher is blocked). No separate Python, Node.js, or manual CLI setup is required. Source builds produce the portable folder `dist/AI会话清理器` with `AI会话清理器.exe`.
 
 On macOS, download `AIConversationCleaner-macOS-arm64.zip` (Apple Silicon) or `AIConversationCleaner-macOS-x86_64.zip` (Intel) from [Releases](https://github.com/xing-skyline/ai-conversation-cleaner/releases), extract it, and double-click **`AIConversationCleaner.app`** or drag it into Applications. The bundle includes Python; no separate Python or Node.js installation is required. Source builds produce `dist/AIConversationCleaner.app`.
 
@@ -123,6 +123,8 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 .\build.ps1 -Python .\.venv\Scripts\python.exe
 ```
+
+Windows builds produce a self-contained portable folder (`dist/AI会话清理器`) containing the official Python embeddable runtime (`runtime/`), application files (`app/`), a lightweight native launcher (`AI会话清理器.exe`) with the icon from `web/app-icon.ico`, and fallback `.cmd` launchers. Keep the entire folder intact when copying or distributing.
 
 Build on macOS (targets the running Python architecture):
 

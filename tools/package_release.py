@@ -14,27 +14,35 @@ ROOT=Path(__file__).resolve().parent.parent
 
 def main():
     mac = sys.platform == 'darwin'
-    executable=ROOT/'dist/AIConversationCleaner.app' if mac else ROOT/'AI会话清理器.exe'
-    if not (executable.is_dir() if mac else executable.is_file()):raise SystemExit('Build the application first.')
+    bundle=ROOT/'dist/AIConversationCleaner.app' if mac else ROOT/'dist/AI会话清理器'
+    if not bundle.is_dir():raise SystemExit('Build the application first.')
     output=ROOT/'release';output.mkdir(exist_ok=True)
     target = 'macOS-' + platform.machine() if mac else 'Windows-x64'
     archive=output/('AIConversationCleaner-'+target+'.zip')
     with tempfile.TemporaryDirectory(prefix='ai-cleaner-public-package-') as directory:
         stage=Path(directory)
-        if mac:shutil.copytree(executable,stage/executable.name,symlinks=True)
-        else:shutil.copy2(executable,stage/'AIConversationCleaner.exe')
+        if mac:
+            shutil.copytree(bundle,stage/bundle.name,symlinks=True)
+            doc_root=stage
+        else:
+            app_stage=stage/'AIConversationCleaner'
+            shutil.copytree(bundle,app_stage)
+            cn_exe=app_stage/'AI会话清理器.exe'
+            if cn_exe.is_file():
+                cn_exe.replace(app_stage/'AIConversationCleaner.exe')
+            doc_root=app_stage
         for name in ['LICENSE','README.md','README.zh-CN.md','SECURITY.md','THIRD_PARTY_NOTICES.md','CHANGELOG.md']:
-            shutil.copy2(ROOT/name,stage/name)
-        licenses=stage/'licenses';licenses.mkdir()
+            shutil.copy2(ROOT/name,doc_root/name)
+        licenses=doc_root/'licenses';licenses.mkdir(exist_ok=True)
         python_license=next((p for p in [Path(sys.base_prefix)/'LICENSE.txt',
                             Path(sys.base_prefix)/f'lib/python{sys.version_info.major}.{sys.version_info.minor}/LICENSE.txt']
                             if p.is_file()),None)
         if python_license is None:raise SystemExit('Python runtime license not found; refusing to package.')
         shutil.copy2(python_license,licenses/'Python-LICENSE.txt')
-        distribution=importlib.metadata.distribution('pyinstaller')
-        copying=next(p for p in distribution.files if str(p).endswith('/licenses/COPYING.txt'))
-        shutil.copy2(distribution.locate_file(copying),licenses/'PyInstaller-COPYING.txt')
         if mac:
+            distribution=importlib.metadata.distribution('pyinstaller')
+            copying=next(p for p in distribution.files if str(p).endswith('/licenses/COPYING.txt'))
+            shutil.copy2(distribution.locate_file(copying),licenses/'PyInstaller-COPYING.txt')
             # Preserve bundle symlinks, executable modes and code signatures.
             subprocess.run(['/usr/bin/ditto','-c','-k','--sequesterRsrc',str(stage),str(archive)],check=True)
         else:

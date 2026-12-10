@@ -592,6 +592,6 @@ def make_providers(codex_home=None,profile=None):
                 result[app] = PiProvider(app, None if default_profile else profile)
             else:
                 result[app]=Store(codex_home or profile/'.codex') if app=='codex' else LocalProvider(app,profile)
-        except CleanupError:
+        except (CleanupError, OSError):
             continue
     return result

@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from cleaner import processes, server
 from cleaner.providers import make_providers
@@ -32,6 +33,18 @@ class ReleaseReadinessTests(unittest.TestCase):
             self.assertIsNone(re.search(processes.NODE_PATTERNS[app],r'node C:\sample\ordinary-server.js'))
         self.assertRegex(r'node "C:\sample\.pi\agent\bin\pi-launcher.js"',processes.NODE_PATTERNS['pi'])
         self.assertRegex('node /opt/node_modules/@mariozechner/pi-coding-agent/dist/cli.js',processes.NODE_PATTERNS['pi'])
+
+    def test_open_app_browser_falls_back_when_default_browser_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            browser = Path(directory) / 'msedge.exe'
+            browser.write_bytes(b'')
+            with patch('cleaner.server.webbrowser.open', return_value=False), \
+                 patch('cleaner.server.os.name', 'nt'), \
+                 patch('cleaner.server.windows_browser_candidates', return_value=[browser]), \
+                 patch('cleaner.server.subprocess.Popen') as popen:
+                self.assertTrue(server.open_app_browser('http://127.0.0.1:12345/#token=abc'))
+                popen.assert_called_once()
+                self.assertEqual(popen.call_args.args[0], [str(browser), 'http://127.0.0.1:12345/#token=abc'])
 
 
 if __name__=='__main__':unittest.main()
