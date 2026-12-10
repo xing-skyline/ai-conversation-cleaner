@@ -3,6 +3,10 @@
 Composer and search storage were checked against Cursor 3.23.23.
 ``remoteAgentHeaders`` was checked against Cursor 3.28.7: a local cache of
 SSH remote-agent sessions, removed by session id without a deletion marker.
+Cursor 3.33.38 keeps the message index in ``composerConvHeaders:<id>:<chunk>``
+and transcript height in ``composerTranscriptHeightTail`` / ``...Ide``.
+A nameless archived header is still a conversation while that index exists.
+Transcript files may be stored as ``agent-transcripts/agent-<uuid>/``.
 
 Only UUID-owned local records are removed. Content-addressed blobs, cloud search
 rows and non-session settings are never selected by substring matching.
@@ -10,15 +14,19 @@ rows and non-session settings are never selected by substring matching.
 from __future__ import annotations
 
 import json
+import re
 import time
 
 from .store import CleanupError, UUID, columns, quote, tables
 
 
 EXACT_PREFIXES = ('composerData', 'composerDraft', 'composerRootWriterDiagnostic',
-                  'composerVirtualRowHeights', 'localAgentMailboxCursor')
+                  'composerVirtualRowHeights', 'localAgentMailboxCursor',
+                  'composerTranscriptHeightTail', 'composerTranscriptHeightTailIde')
 SCOPED_PREFIXES = ('bubbleId', 'checkpointId', 'inlineDiff', 'ofsContent',
                    'codeBlockPartialInlineDiffFates')
+CONV_HEADER_PREFIX = 'composerConvHeaders'
+CHUNK_INDEX = re.compile(r'\d{6}')
 JSON_INDEX_KEYS = ('composer.composerData', 'workbench.backgroundComposer.workspacePersistentData',
                    'workbench.backgroundComposer.persistentData', 'cursor/pinnedComposers',
                    'glass.localAgentProjectMembership.v1')
@@ -55,9 +63,33 @@ def owned_id(key):
     if len(parts) < 2 or not UUID.fullmatch(parts[1]):
         return None
     if (parts[0] in EXACT_PREFIXES and len(parts) == 2
-            or parts[0] in SCOPED_PREFIXES and len(parts) == 3):
+            or parts[0] in SCOPED_PREFIXES and len(parts) == 3
+            or parts[0] == CONV_HEADER_PREFIX and len(parts) == 3 and CHUNK_INDEX.fullmatch(parts[2])):
         return parts[1]
     return None
+
+
+def transcript_id(name):
+    """Cursor 3.33 writes ``agent-<uuid>`` transcript folders and file stems."""
+    if UUID.fullmatch(name):
+        return name
+    if name.startswith('agent-') and UUID.fullmatch(name[6:]):
+        return name[6:]
+    return None
+
+
+def workspace_place(info):
+    workspace = info.get('workspaceIdentifier')
+    if not isinstance(workspace, dict):
+        return None
+    uri = workspace.get('uri')
+    if isinstance(uri, dict):
+        for key in ('fsPath', 'path'):
+            value = uri.get(key)
+            if isinstance(value, str) and value:
+                return value
+    identifier = workspace.get('id')
+    return identifier if isinstance(identifier, str) and identifier else None
 
 
 def validate_state(con):
@@ -89,13 +121,26 @@ def modern_headers(con):
     return {'workspaceId', 'lastUpdatedAt', 'isArchived'} <= columns(con, 'composerHeaders')
 
 
+def has_conversation_body(con, target):
+    """True when the chat still has a legacy body or a 3.33 message-index chunk."""
+    if 'cursorDiskKV' not in tables(con):
+        return False
+    return con.execute(
+        'SELECT 1 FROM cursorDiskKV WHERE key=? OR key GLOB ? LIMIT 1',
+        ('composerData:' + target,
+         CONV_HEADER_PREFIX + ':' + target + ':[0-9][0-9][0-9][0-9][0-9][0-9]'),
+    ).fetchone() is not None
+
+
 def is_tombstone(con, target, info):
+    # Native deletion marker: archived, title cleared, and archivedAt removed.
+    # A timestamp in archivedAt is a user archive, not that marker.
     if not (modern_headers(con) and info.get('isArchived') is True
             and info.get('isDraft') is False and 'name' not in info
-            and 'subtitle' not in info and 'draftTarget' not in info):
+            and 'subtitle' not in info and 'draftTarget' not in info
+            and 'archivedAt' not in info):
         return False
-    return 'cursorDiskKV' not in tables(con) or con.execute(
-        'SELECT 1 FROM cursorDiskKV WHERE key=?', ('composerData:' + target,)).fetchone() is None
+    return not has_conversation_body(con, target)
 
 
 def state_headers(con):
@@ -157,6 +202,37 @@ def state_remnants(con):
             target = owned_id(key)
             if target:
                 yield target
+
+
+def conversation_counts(con):
+    """Count messages in Cursor 3.33 header chunks. Malformed chunks are skipped."""
+    if 'cursorDiskKV' not in tables(con):
+        return
+    totals = {}
+    query = ("SELECT key,value FROM cursorDiskKV WHERE key GLOB '"
+             + CONV_HEADER_PREFIX + ":*:[0-9][0-9][0-9][0-9][0-9][0-9]'")
+    for key, raw in con.execute(query):
+        target = owned_id(key)
+        if target is None:
+            continue
+        try:
+            items = json.loads(raw)
+        except (ValueError, TypeError, UnicodeError):
+            continue
+        if not isinstance(items, list):
+            continue
+        total, users, assistants = totals.get(target, (0, 0, 0))
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            total += 1
+            if item.get('type') == 1:
+                users += 1
+            elif item.get('type') == 2:
+                assistants += 1
+        totals[target] = (total, users, assistants)
+    for target, counts in totals.items():
+        yield target, counts
 
 
 def validate_search(con):
@@ -251,6 +327,9 @@ def delete_state(con, ids, prune):
                             [(prefix + ':' + target,) for prefix in EXACT_PREFIXES])
             con.executemany('DELETE FROM cursorDiskKV WHERE key GLOB ?',
                             [(prefix + ':' + target + ':*',) for prefix in SCOPED_PREFIXES])
+            # Native deleteComposer clears composerConvHeaders:<id>: entirely.
+            con.execute('DELETE FROM cursorDiskKV WHERE key GLOB ?',
+                        (CONV_HEADER_PREFIX + ':' + target + ':*',))
     if 'ItemTable' in names:
         for key, value in list(con.execute('SELECT key,value FROM ItemTable')):
             if key in JSON_INDEX_KEYS:

@@ -275,6 +275,93 @@ class CursorTests(unittest.TestCase):
         with self.assertRaisesRegex(CleanupError, 'Cursor.*结构'):
             self.store.preview([IDS[0]])
 
+    def _detach_conversation(self, target):
+        """Leave only the composer header, with no body, index, or search row."""
+        sql(self.db, 'DELETE FROM cursorDiskKV WHERE key=? OR key GLOB ? OR key GLOB ?',
+            (target, '*:' + target, '*:' + target + ':*'))
+        for key in ('composer.composerData', 'workbench.backgroundComposer.workspacePersistentData'):
+            raw = sql(self.db, 'SELECT value FROM ItemTable WHERE key=?', (key,))[0][0]
+            info = json.loads(raw)
+            info['allComposers'] = [item for item in info['allComposers'] if item.get('composerId') != target]
+            info['selectedComposerIds'] = [item for item in info['selectedComposerIds'] if item != target]
+            sql(self.db, 'UPDATE ItemTable SET value=? WHERE key=?', (json.dumps(info), key))
+        pinned = json.loads(sql(self.db, "SELECT value FROM ItemTable WHERE key='cursor/pinnedComposers'")[0][0])
+        sql(self.db, "UPDATE ItemTable SET value=? WHERE key='cursor/pinnedComposers'",
+            (json.dumps([item for item in pinned if item != target]),))
+        rowid = sql(self.search, "SELECT fts_rowid FROM conversations WHERE source='local' AND id=?", (target,))
+        if rowid:
+            sql(self.search, 'DELETE FROM conversation_fts WHERE rowid=?', (rowid[0][0],))
+            sql(self.search, "DELETE FROM conversations WHERE source='local' AND id=?", (target,))
+            sql(self.search, 'DELETE FROM conversation_search_candidates WHERE id=?', (target,))
+
+    def _tombstone_header(self, target, **extra):
+        raw = json.loads(sql(self.db, 'SELECT value FROM composerHeaders WHERE composerId=?', (target,))[0][0])
+        raw.pop('name', None)
+        raw.pop('subtitle', None)
+        raw.pop('draftTarget', None)
+        raw.pop('archivedAt', None)
+        raw['isArchived'] = True
+        raw['isDraft'] = False
+        raw.update(extra)
+        sql(self.db, 'UPDATE composerHeaders SET isArchived=1,value=? WHERE composerId=?', (json.dumps(raw), target))
+
+    def test_message_index_chunks_keep_a_nameless_archive_visible_until_deleted(self):
+        self._detach_conversation(IDS[0])
+        self._tombstone_header(IDS[0])
+        self.assertNotIn(IDS[0], {r['id'] for r in self.store.inventory()['rows']})
+        bubbles = [{'bubbleId': 'bubble-user', 'type': 1}, {'bubbleId': 'bubble-assistant', 'type': 2}]
+        sql(self.db, 'INSERT INTO cursorDiskKV VALUES(?,?)',
+            ('composerConvHeaders:' + IDS[0] + ':000000', json.dumps(bubbles)))
+        sql(self.db, 'INSERT INTO cursorDiskKV VALUES(?,?)',
+            ('composerConvHeaders:' + IDS[0] + ':note', 'not a chunk'))
+        sql(self.db, 'INSERT INTO cursorDiskKV VALUES(?,?)',
+            ('composerConvHeaders:' + IDS[1] + ':000000', json.dumps(bubbles)))
+        sql(self.db, 'INSERT INTO cursorDiskKV VALUES(?,?)',
+            ('composerTranscriptHeightTail:' + IDS[0], '{}'))
+        sql(self.db, 'INSERT INTO cursorDiskKV VALUES(?,?)',
+            ('composerTranscriptHeightTailIde:' + IDS[0], '{}'))
+        rows = {r['id']: r for r in self.store.inventory()['rows']}
+        self.assertIn(IDS[0], rows)
+        self.assertIn('消息索引 2 条（用户 1，助手 1）', rows[IDS[0]]['preview'])
+        self.assertTrue(rows[IDS[0]]['archived'])
+        kept = sql(self.db, 'SELECT value FROM cursorDiskKV WHERE key=?',
+                   ('composerConvHeaders:' + IDS[1] + ':000000',))
+        self.store.apply(self.store.preview([IDS[0]]))
+        self.assertEqual(sql(self.db, 'SELECT key FROM cursorDiskKV WHERE key GLOB ?',
+                             ('composerConvHeaders:' + IDS[0] + ':*',)), [])
+        self.assertEqual(sql(self.db, 'SELECT key FROM cursorDiskKV WHERE key=?',
+                             ('composerTranscriptHeightTail:' + IDS[0],)), [])
+        self.assertEqual(sql(self.db, 'SELECT key FROM cursorDiskKV WHERE key=?',
+                             ('composerTranscriptHeightTailIde:' + IDS[0],)), [])
+        self.assertEqual(sql(self.db, 'SELECT value FROM cursorDiskKV WHERE key=?',
+                             ('composerConvHeaders:' + IDS[1] + ':000000',)), kept)
+        self.assertNotIn(IDS[0], {r['id'] for r in self.store.inventory()['rows']})
+        self.assertEqual(sql(self.db, 'SELECT isArchived FROM composerHeaders WHERE composerId=?', (IDS[0],)), [(1,)])
+
+    def test_archived_at_is_a_user_archive_not_a_deletion_marker(self):
+        self._detach_conversation(IDS[0])
+        self._tombstone_header(IDS[0], archivedAt=2000)
+        rows = {r['id']: r for r in self.store.inventory()['rows']}
+        self.assertIn(IDS[0], rows)
+        self.assertTrue(rows[IDS[0]]['archived'])
+
+    def test_workspace_path_is_preferred_over_the_opaque_workspace_id(self):
+        raw = json.loads(sql(self.db, 'SELECT value FROM composerHeaders WHERE composerId=?', (IDS[0],))[0][0])
+        raw['workspaceIdentifier'] = {'id': 'sample', 'uri': {'fsPath': r'D:\work\demo', 'path': '/work/demo'}}
+        sql(self.db, 'UPDATE composerHeaders SET value=? WHERE composerId=?', (json.dumps(raw), IDS[0]))
+        rows = {r['id']: r for r in self.store.inventory()['rows']}
+        self.assertEqual(rows[IDS[0]]['cwd'], r'D:\work\demo')
+
+    def test_agent_prefixed_transcript_names_belong_to_the_conversation(self):
+        folder = self.profile / '.cursor/projects/demo/agent-transcripts' / ('agent-' + IDS[4])
+        folder.mkdir(parents=True)
+        (folder / ('agent-' + IDS[4] + '.jsonl')).write_text('{}\n', encoding='utf-8')
+        rows = {r['id']: r for r in self.store.inventory()['rows']}
+        self.assertEqual(rows[IDS[4]]['files'], 1)
+        self.store.apply(self.store.preview([IDS[4]]))
+        self.assertFalse(folder.exists())
+        self.assertNotIn(IDS[4], {r['id'] for r in self.store.inventory()['rows']})
+
 
 if __name__ == '__main__':
     unittest.main()

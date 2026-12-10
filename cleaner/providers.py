@@ -239,7 +239,7 @@ class LocalProvider:
                         cwd = ' · '.join(part for part in (info.get('hostLabel') or '', place) if part) or None
                         row(target, title=info.get('title'), cwd=cwd, updated=timestamp(info.get('updatedAtMs')))
                     for target,info in cursor.state_headers(con):
-                        row(target,title=info.get("name"),cwd=(info.get("workspaceIdentifier") or {}).get("id"),updated=timestamp(info.get("lastUpdatedAt") or info.get("createdAt")),archived=info.get("isArchived",False))
+                        row(target,title=info.get("name"),cwd=cursor.workspace_place(info),updated=timestamp(info.get("lastUpdatedAt") or info.get("createdAt")),archived=info.get("isArchived",False))
                     for target in cursor.state_remnants(con):
                         row(target)
                     if "cursorDiskKV" in names:
@@ -255,6 +255,10 @@ class LocalProvider:
                                     msgs.append({"role":"用户" if h.get("type")==1 else "助手","text":h["grouping"]["textPreview"]})
                             messages[target]=msgs[-20:]
                             if msgs:row(target,preview=msgs[0]["text"][:500])
+                        for target, (total, users, assistants) in cursor.conversation_counts(con):
+                            if target not in rows or rows[target]["preview"]:
+                                continue
+                            row(target, preview=f"消息索引 {total} 条（用户 {users}，助手 {assistants}）")
                     if "ItemTable" in names:
                         for key,value in con.execute("SELECT key,value FROM ItemTable WHERE key IN ('composer.composerData','workbench.backgroundComposer.workspacePersistentData')"):
                             try:info=json.loads(value)
@@ -263,10 +267,10 @@ class LocalProvider:
                                 row(item.get("composerId"),title=item.get("name"),updated=timestamp(item.get("lastUpdatedAt") or item.get("createdAt")),archived=item.get("isArchived",False))
             for p in projects.glob("*/agent-transcripts/**/*"):
                 if not p.is_file():continue
-                target=next((part for part in reversed(p.relative_to(projects).parts) if UUID.fullmatch(part)),None)
-                target=target or (p.stem if UUID.fullmatch(p.stem) else None)
+                target=next((cursor.transcript_id(part) for part in reversed(p.relative_to(projects).parts) if cursor.transcript_id(part)),None)
+                target=target or cursor.transcript_id(p.stem)
                 if target:file(target,p)
-            notes.append("Cursor 删除本地会话、草稿、独立消息、会话转录及搜索索引；保留云端缓存、共享内容和工作区文件。新版会话头保留原生删除标记。SSH 远端 Agent 的本机会话缓存会一并列出，删除后只清除本机记录，下次连接远端主机时可能重新出现。")
+            notes.append("Cursor 删除本地会话、草稿、消息索引、会话转录及搜索索引；保留云端缓存、共享内容和工作区文件。Cursor 3.33 的消息索引仍在时会列出对应会话，删除后保留原生删除标记。内容寻址的 agentKv 不按子串删除。SSH 远端 Agent 的本机会话缓存会一并列出，删除后只清除本机记录，下次连接远端主机时可能重新出现。")
         elif self.app == "deepseek":
             root=self.roots[0]
             def projection(target, info):
@@ -491,8 +495,11 @@ class LocalProvider:
                     folders={p.parent for p in before['files'].get(i,set())}
                     for root in self.roots:
                         if self.app in {'grok','deepseek'}:folders.update((root/'sessions').glob('*/'+i))
+                    def owns(folder, target=i):
+                        return any(part == target or (self.app == 'cursor' and part == 'agent-' + target)
+                                   for part in folder.parts)
                     for folder in sorted(folders,key=lambda p:len(p.parts),reverse=True):
-                        while folder not in self.roots and any(part==i for part in folder.parts):
+                        while folder not in self.roots and owns(folder):
                             try:self.safe(folder).rmdir()
                             except OSError:break
                             folder=folder.parent

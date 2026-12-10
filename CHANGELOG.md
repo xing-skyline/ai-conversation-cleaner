@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.1 — 2026-12-10
+
+- Recognize Cursor 3.33 message indexes stored in `composerConvHeaders:<id>:<chunk>`, plus transcript-height keys and `agent-transcripts/agent-<uuid>/` files. Nameless archived headers stay visible while that index or `composerData` still exists, and while `archivedAt` marks a user archive.
+- Delete the selected conversation's header chunks and transcript-height records, and remove empty `agent-<uuid>` transcript directories. Content-addressed `agentKv` blobs stay untouched.
+
 ## 1.5.0 — 2026-11-17
 
 - Add an unchecked-by-default “Close the application before deleting” option, with a reviewed list of process names/PIDs and a warning about interrupted tasks and unsaved work.
