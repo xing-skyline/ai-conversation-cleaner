@@ -65,7 +65,7 @@ Codex 支持同一数据目录中 `sqlite/codex.db` 与 `sqlite/codex-dev.db` �
 
 Codex 目录关联表已核对桌面版 26.915.4065.0 的结构。`inbox_items` 和 `automation_runs` 没有主机字段，按所选任务 ID 匹配；若同 ID 还出现在非本地主机目录中，会因无法确认归属而停止。`live_visualization_suggestions` 同时限定本地主机与所选任务。未知关联表仍会拦截，并提前在删除预览阶段报告。
 
-另已适配本机目录库中核验的 `active_chat_turns` 六列结构（`profile`、`account_id`、`user_id`、`thread_id`、`launch_id`、`observed_at_ms`）。该表没有主机字段，按所选 `thread_id` 精确清理，并纳入两个目录库的预览变化检查、可选备份和回滚；未选任务的记录保留。同 ID 存在非本地主机目录记录，或表的列结构变化时仍会停止删除。
+`codex.db` 和 `codex-dev.db` 均支持六列的 `active_chat_turns` 和五列的 `local_heartbeat_runs`（`scope`、`thread_id`、`turn_id`、`definition_key`、`title`）。任一表为空或旧库中没有该表时，仍可正常预览和删除。清理器只按所选会话的 `thread_id` 精确删除关联记录，保留自动化定义，并将两张表纳入预览变化检查、可选备份和回滚。两张表都没有主机字段，遇到同 ID 的非本地主机记录或列结构变化时会停止删除。
 
 Cursor 适配已核对 3.23.23 的 `state.vscdb` 和 `conversation-search.db`，并核对 3.28.7 新增的 `remoteAgentHeaders`，以及 3.33.38 的 `composerConvHeaders:<会话ID>:<六位分片>` 消息索引。搜索库纳入备份、回滚及预览变化检查，只删除所选本地会话的搜索条目、全文索引和候选记录；同 ID 的云端缓存仍保留。新版会话头按 Cursor 原生格式保留清空标题的删除标记；标记上带有 `archivedAt`，或消息索引 / `composerData` 仍在时，仍显示为会话。删除会清掉该会话的消息分片和转录高度记录。`agent-transcripts/agent-<uuid>/` 按去掉 `agent-` 前缀后的 UUID 归属。内容寻址的 `agentKv` 不按子串删除。`remoteAgentHeaders` 是 SSH 远端 Agent 会话的本机缓存：空表或已识别的行不再阻止清理，选中的 UUID 行按主键删除且不留删除标记；远端主机上的会话仍可能在下次连接时写回。删除后单独检查已识别的会话键与索引残留，未知搜索结构、未知列、未知缓存版本或无法识别的会话 ID 在预览时拦截。3.33 的 Agent Host 还会把会话放在 `~/.grok/agent-host-daemon` 或 `~/.cursor/agent-host-daemon`：`sessions/<uuid>/meta.json` 提供标题和项目路径，`projects/<项目>/agent-transcripts/<uuid>/*.jsonl` 提供可读正文。删除会去掉该会话目录、对应转录，以及 `data.sqlite` 里键或子会话指针属于该 ID 的 `agentHostDaemon:` 登记。`cursor_agent_stores`、全局 `agentKv` 和其他会话保留。Cursor 自带的 `cursor-agent-host` 守护进程也必须先退出。
 

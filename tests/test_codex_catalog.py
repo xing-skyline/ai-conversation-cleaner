@@ -1,4 +1,4 @@
-"""Synthetic catalog fixtures, including active_chat_turns observed 2026-11-04."""
+"""Synthetic catalog fixtures for local tasks and their auxiliary records."""
 import contextlib
 import sqlite3
 import tempfile
@@ -31,6 +31,10 @@ def add_catalog_auxiliaries(path):
                 profile TEXT NOT NULL, account_id TEXT NOT NULL, user_id TEXT NOT NULL,
                 thread_id TEXT NOT NULL, launch_id TEXT NOT NULL, observed_at_ms INTEGER NOT NULL,
                 PRIMARY KEY(profile,account_id,user_id,thread_id)) WITHOUT ROWID;
+            CREATE TABLE local_heartbeat_runs (
+                scope TEXT NOT NULL, thread_id TEXT NOT NULL, turn_id TEXT NOT NULL,
+                definition_key TEXT NOT NULL, title TEXT NOT NULL,
+                PRIMARY KEY(scope,thread_id,turn_id)) WITHOUT ROWID;
         ''')
         for target in (IDS[1], IDS[2]):
             con.execute('INSERT INTO inbox_items VALUES(?,?,?,?,?,?)',
@@ -48,6 +52,13 @@ def add_catalog_auxiliaries(path):
             ('development','account-test','user-test',IDS[1],'launch-b',20),
             # A launch ID equal to the selected thread ID does not establish ownership.
             ('production','account-keep','user-keep',IDS[2],IDS[1],30),
+        ])
+        con.executemany('INSERT INTO local_heartbeat_runs VALUES(?,?,?,?,?)', [
+            ('scope-a', IDS[1], 'turn-1', 'automation-keep', 'First run'),
+            ('scope-a', IDS[1], 'turn-2', 'automation-keep', 'Second run'),
+            ('scope-b', IDS[1], 'turn-1', 'automation-keep', 'Another scope'),
+            # A match outside thread_id never establishes ownership.
+            (IDS[1], IDS[2], IDS[1], IDS[1], IDS[1]),
         ])
         con.commit()
 
@@ -67,6 +78,7 @@ class CodexCatalogTests(unittest.TestCase):
         remote_before=sql(self.db,"SELECT * FROM live_visualization_suggestions WHERE host_id<>'local' ORDER BY host_id,thread_id")
         definitions=sql(self.db,'SELECT * FROM automations')
         active_kept=sql(self.db,'SELECT * FROM active_chat_turns WHERE thread_id<>?',(IDS[1],))
+        runs_kept=sql(self.db,'SELECT * FROM local_heartbeat_runs WHERE thread_id<>?',(IDS[1],))
         result=self.store.apply(self.store.preview([IDS[1]],backup={'mode':'none'}))
         self.assertEqual(result['remaining'],3)
         self.assertEqual(result['rows_removed']['catalog.inbox_items'],1)
@@ -74,6 +86,8 @@ class CodexCatalogTests(unittest.TestCase):
         self.assertEqual(result['rows_removed']['catalog.live_visualization_suggestions'],1)
         self.assertEqual(result['rows_removed']['catalog.active_chat_turns'],2)
         self.assertEqual(sql(self.db,'SELECT * FROM active_chat_turns'),active_kept)
+        self.assertEqual(result['rows_removed']['catalog.local_heartbeat_runs'],3)
+        self.assertEqual(sql(self.db,'SELECT * FROM local_heartbeat_runs'),runs_kept)
         self.assertEqual(sql(self.db,'SELECT thread_id FROM automation_runs'),[(IDS[2],)])
         self.assertEqual(sql(self.db,'SELECT thread_id FROM inbox_items WHERE id=?',(IDS[1],)),[(IDS[2],)])
         self.assertEqual(sql(self.db,"SELECT count(*) FROM inbox_items WHERE id='unrelated-inbox'"),[(1,)])
@@ -98,7 +112,8 @@ class CodexCatalogTests(unittest.TestCase):
 
     def test_failure_restores_auxiliaries_with_backup(self):
         before={table:sql(self.db,'SELECT * FROM '+table) for table in
-                ('inbox_items','automation_runs','live_visualization_suggestions','automations','active_chat_turns')}
+                ('inbox_items','automation_runs','live_visualization_suggestions','automations',
+                 'active_chat_turns','local_heartbeat_runs')}
         with tempfile.TemporaryDirectory() as outside,patch.object(self.store,'prune_files',side_effect=OSError('Synthetic failure')):
             with self.assertRaisesRegex(CleanupError,'rolled_back'):
                 self.store.apply(self.store.preview([IDS[1]],backup={'mode':'custom','directory':outside}))
@@ -114,6 +129,39 @@ class CodexCatalogTests(unittest.TestCase):
         sql(self.db,'ALTER TABLE inbox_items ADD COLUMN host_id TEXT')
         with self.assertRaisesRegex(CleanupError,'结构'):
             self.store.preview([IDS[1]])
+
+    def test_empty_heartbeat_table_does_not_block_cleanup(self):
+        sql(self.db, 'DELETE FROM local_heartbeat_runs')
+        result = self.store.apply(self.store.preview([IDS[1]]))
+        self.assertEqual(result['rows_removed']['catalog.local_heartbeat_runs'], 0)
+
+    def test_heartbeat_change_invalidates_preview(self):
+        plan = self.store.preview([IDS[1]])
+        sql(self.db, 'UPDATE local_heartbeat_runs SET title=? WHERE thread_id=?', ('Changed', IDS[1]))
+        with self.assertRaisesRegex(CleanupError, '变化'):
+            self.store.apply(plan)
+        self.assertEqual(sql(self.db, 'SELECT count(*) FROM local_heartbeat_runs'), [(4,)])
+
+    def test_ambiguous_heartbeat_blocks_before_mutation(self):
+        sql(self.db, 'INSERT INTO local_heartbeat_runs VALUES(?,?,?,?,?)',
+            ('scope-a', IDS[0], 'turn-3', 'automation-keep', 'Ambiguous'))
+        before = self.db.read_bytes()
+        with self.assertRaisesRegex(CleanupError, 'local_heartbeat_runs.*归属'):
+            self.store.preview([IDS[0]])
+        self.assertEqual(self.db.read_bytes(), before)
+
+    def test_changed_heartbeat_columns_block_even_when_empty(self):
+        sql(self.db, 'DELETE FROM local_heartbeat_runs')
+        for change, undo in [('RENAME COLUMN scope TO account', 'RENAME COLUMN account TO scope'),
+                             ('ADD COLUMN host_id TEXT', 'DROP COLUMN host_id'),
+                             ('ADD COLUMN host_key TEXT', 'DROP COLUMN host_key')]:
+            with self.subTest(change=change):
+                sql(self.db, 'ALTER TABLE local_heartbeat_runs ' + change)
+                try:
+                    with self.assertRaisesRegex(CleanupError, '结构.*catalog.local_heartbeat_runs'):
+                        self.store.preview([IDS[1]])
+                finally:
+                    sql(self.db, 'ALTER TABLE local_heartbeat_runs ' + undo)
 
     def test_empty_active_chat_turns_does_not_block_cleanup(self):
         sql(self.db,'DELETE FROM active_chat_turns')

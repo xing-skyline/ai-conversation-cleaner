@@ -63,14 +63,14 @@ def main():
             remote=sql(catalog,"SELECT * FROM live_visualization_suggestions WHERE host_id<>'local' ORDER BY host_id,thread_id")
             for index,mode in enumerate(['none','custom','none']):
                 selected=inventory['rows'][index]['id']
-                active_kept={path:sql(path,'SELECT * FROM active_chat_turns WHERE thread_id<>?',(selected,))
-                             for path in (catalog,stable_catalog)}
+                kept={(path,table):sql(path,'SELECT * FROM '+table+' WHERE thread_id<>?',(selected,))
+                      for path in (catalog,stable_catalog) for table in ('active_chat_turns','local_heartbeat_runs')}
                 plan=api('preview',{'ids':[inventory['rows'][index]['id']],
                                    'backup':{'mode':mode,'directory':str(root/'chosen-backups')}})
                 result=api('delete',{'plan_token':plan['plan_token']})
                 assert result['remaining']==3-index and result['backup_mode']==mode
-                for path,rows in active_kept.items():
-                    assert sql(path,'SELECT * FROM active_chat_turns')==rows
+                for (path,table),rows in kept.items():
+                    assert sql(path,'SELECT * FROM '+table)==rows, (path.name,table)
                 if index==0:
                     assert result['rows_removed']['state.thread_read_receipts']==1
                     assert result['rows_removed']['state.guardian_review_feedback']==2
@@ -85,11 +85,12 @@ def main():
             assert sql(catalog,"SELECT * FROM live_visualization_suggestions WHERE host_id<>'local' ORDER BY host_id,thread_id")==remote
             assert sql(catalog,'SELECT count(*) FROM automations')==[(1,)]
             assert sql(catalog,'SELECT count(*) FROM active_chat_turns')==[(0,)]
+            assert sql(catalog,'SELECT count(*) FROM local_heartbeat_runs')==[(0,)]
             for table in ('local_thread_catalog','thread_timeline_ledger','local_thread_catalog_scan_entries',
                           'inbox_items','automation_runs','live_visualization_suggestions','automations','active_chat_turns'):
                 assert sql(stable_catalog,'SELECT * FROM '+table)==sql(catalog,'SELECT * FROM '+table), table
             print('Packaged coexisting codex.db/codex-dev.db cleanup and deduplication passed.')
-            print('Packaged active_chat_turns cleanup passed in both catalogs; unselected rows preserved.')
+            print('Packaged active_chat_turns and local_heartbeat_runs cleanup passed in both catalogs.')
             for table in STATE_AUXILIARIES:
                 assert sql(state,'SELECT count(*) FROM '+table)==[(0,)]
             assert sql(state,'PRAGMA foreign_key_check')==[]

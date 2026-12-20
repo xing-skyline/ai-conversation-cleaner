@@ -76,7 +76,7 @@ class CodexMultiCatalogTests(unittest.TestCase):
             self.assertEqual(sql(path, 'SELECT * FROM live_visualization_suggestions WHERE host_id<>? ORDER BY host_id,thread_id', (host,)), before[path]['remote'])
             self.assertEqual(sql(path, 'SELECT * FROM automations'), before[path]['automations'])
             self.assertEqual(sql(path, 'SELECT * FROM active_chat_turns'), before[path]['active'])
-            for table in ('inbox_items', 'automation_runs', 'active_chat_turns'):
+            for table in ('inbox_items', 'automation_runs', 'active_chat_turns', 'local_heartbeat_runs'):
                 self.assertEqual(sql(path, 'SELECT count(*) FROM '+table+' WHERE thread_id=?', (IDS[1],)), [(0,)])
             for table in ('thread_timeline_ledger', 'local_thread_catalog_scan_entries', 'live_visualization_suggestions'):
                 self.assertEqual(sql(path, 'SELECT count(*) FROM '+table+' WHERE host_id=? AND thread_id=?', (host, IDS[1])), [(0,)])
@@ -84,6 +84,13 @@ class CodexMultiCatalogTests(unittest.TestCase):
             self.assertEqual(sql(path, 'PRAGMA integrity_check'), [('ok',)])
         self.assertTrue((self.root/'sessions'/f'rollout-2026-09-22-{IDS[0]}.jsonl').exists())
         self.assertFalse((self.root/'sessions'/f'rollout-2026-09-22-{IDS[1]}.jsonl').exists())
+
+    def test_new_stable_catalog_with_legacy_dev_catalog(self):
+        sql(self.dev, 'DROP TABLE local_heartbeat_runs')
+        result = self.store.apply(self.store.preview([IDS[1]]))
+        self.assertEqual(result['rows_removed']['catalog.local_heartbeat_runs'], 3)
+        self.assertNotIn('catalog:codex-dev.db.local_heartbeat_runs', result['rows_removed'])
+        self.assertEqual(sql(self.stable, 'SELECT thread_id FROM local_heartbeat_runs'), [(IDS[2],)])
 
     def test_changes_in_either_catalog_invalidate_preview(self):
         for path in (self.dev, self.stable):

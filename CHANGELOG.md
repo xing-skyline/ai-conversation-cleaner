@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.3 — 2026-12-20
+
+- Fix Codex deletion previews that stopped when the catalog contained `local_heartbeat_runs`, even when the table was empty. Support both desktop catalogs, including mixed versions.
+- Remove heartbeat runs only for selected thread IDs. Preserve other tasks and automation definitions, check for ambiguous hosts and changed columns, and include the rows in preview validation, optional backups and rollback.
+- Windows now ships as a portable folder with an embedded Python runtime. Extract the entire folder before launching the EXE. Two command files provide direct startup and diagnostics.
+
 ## 1.5.2 — 2026-12-10
 
 - List and delete Cursor 3.33 agent-host sessions from `~/.grok/agent-host-daemon` and `~/.cursor/agent-host-daemon`. Titles, workspace paths and transcript text come from `meta.json` and `agent-transcripts/<uuid>/*.jsonl`.
